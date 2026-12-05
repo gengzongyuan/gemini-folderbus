@@ -11,7 +11,7 @@ macOS Gemini Desktop can already edit your local files, so why does real coding 
 - **Constant approval popups**: Every `npm install`, `pytest`, or `git push` pauses and waits for you to click confirm, breaking hands-free TDD loops.
 - **Dev servers can't stay alive**: `npm run dev` dies between turns, and `tmux` fails with `Operation not permitted`.
 - **Blind to your local logins**: It cannot reach your logged-in `gh` (GitHub CLI), `colab` (Google Colab GPU CLI), or your logged-in Chrome tabs.
-- **Parallel tasks overwrite each other**: Multiple subagents editing the same folder collide on disk.
+- **Multi-window / multi-branch collisions**: Editing two features across windows or local tools overwrites your main working directory.
 
 **`gemini-folderbus` fixes all of this in 60 seconds** — without modifying the Gemini app, without installing third-party Python packages, and without handing AI an unrestricted `sh -c` shell.
 
@@ -54,8 +54,10 @@ You **never** need to type `fbus` commands yourself — just talk to Gemini in p
 - **Open GitHub PRs & run Google Colab GPUs with your existing logins**
   > *"Create branch `feat/cache`, commit my changes, push, and create a pull request with `gh`."*
   > *"Run `benchmark.py` on a Colab T4 GPU using `colab`, download the results, and stop the runtime when finished."*
-- **Run parallel subagents without file conflicts**
-  > *"Create two isolated worktrees and spin up two subagents in parallel: one for `auth` and one for `billing`. Run type checks in each and show me both diffs."*
+- **Isolate experimental branches without touching your main checkout**
+  > *"Create an isolated `fbus worktree` for `feat/new-parser` so my main repo stays clean, implement the refactor there, run `fbus intel diagnostics` to verify zero type errors, and show me the diff."*
+
+> **Important Note on Subagents**: In macOS Gemini Desktop, connected local folders belong **only to the main desktop window** — background subagents spawned via `invoke_subagent` run in isolated cloud containers without local disk access. The bundled `folderbus-harness` skill automatically instructs Gemini to keep all local `fbus` jobs in the main desktop session (where `fbus` runs a 6-worker concurrent thread pool) while reserving cloud subagents for web research, Drive scans, or cloud MCPs.
 
 ## Optional Add-Ons
 
@@ -89,7 +91,7 @@ Gemini writes a JSON request into `inbox/` inside your connected folder (0 popup
 ~/.local/bin/fbus doctor        # Check detected local developer tools
 ~/.local/bin/fbus status        # List running background dev servers
 ~/.local/bin/fbus attach        # Watch live background servers in tmux
-~/.local/bin/fbus worktree list # List active parallel subagent worktrees
+~/.local/bin/fbus worktree list # List active isolated worktrees
 ./uninstall.sh                  # Stop service and remove symlink cleanly
 ```
 

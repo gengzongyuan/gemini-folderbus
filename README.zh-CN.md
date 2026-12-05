@@ -11,7 +11,7 @@ macOS 版 Gemini 明明已经能改你电脑里的代码文件了，为什么真
 - **装包跑测试疯狂弹窗**：每次 `npm install`、`pytest`、`git push` 都得停下来等你手点确认，根本没法“改代码 → 跑测试 → 看报错自动修到全绿”；
 - **前后端服务挂不住**：`npm run dev` 对话一停就死，想开 `tmux` 直接报权限拒绝；
 - **看不见你本机登好的账号**：你终端明明早就登好了 `gh`（GitHub）和 `colab`（云端显卡），它在隔离环境里却完全读不到登录态；
-- **点不了你的真 Chrome，多任务同时改代码还会互踩文件**。
+- **点不了你的真 Chrome，多窗口改不同分支还会污染主工作区**。
 
 **`gemini-folderbus` 用 1 分钟把这些限制全打通**：不改动客户端程序、不装任何 Python 第三方依赖包、也不开放危险的任意 Shell，就能让 Gemini **全程 0 弹窗** 跑通开发全流程。
 
@@ -54,8 +54,10 @@ cd ~/agent-tools/gemini-folderbus
 - **用法 3：直接用你本机登录态提 GitHub PR / 跑 Colab 显卡**
   > “新建一个 `feat/login` 分支把刚改的代码提交推上去，用我本机的 `gh` 直接建个 PR。”
   > “用我本机的 `colab` 把 `eval.py` 丢到云端 T4 GPU 上跑完，把结果拉回来并记得关停实例。”
-- **用法 4：拆多个子任务同时改代码不冲突**
-  > “建两个独立的 worktree 目录，派两个子任务同时重构用户模块和订单模块，各自跑通类型检查后把两份 diff 发我看。”
+- **用法 4：零拷贝切独立 Worktree 试新方案，不弄脏主目录**
+  > “给 `my-app` 切一个独立的 worktree 目录重构登录模块（别动我主目录正在写的代码），跑通 `tsc/pyright` 静态检查后把 diff 发我审阅。”
+
+> **避坑小贴士（主对话 vs. 异步子 Agent）**：macOS 桌面端连接的本地文件夹**仅对当前主对话窗口可见**，后台派生的异步子 Agent 运行在纯云端沙盒中，不会继承本地目录挂载。自带的 `folderbus-harness` 技能已内置此路由规则：所有本地读写与 `fbus` 任务（后台自带 6 线程并发池）统一由主对话直接执行，而云端子 Agent 专门负责网页调研、云盘检索或调用云端 MCP，两者互不锁死、各司其职。
 
 ## 可选进阶增强（同样一句话自动装好）
 
@@ -90,7 +92,7 @@ cd ~/agent-tools/gemini-folderbus
 ~/.local/bin/fbus doctor        # 检查本机已识别的开发工具路径
 ~/.local/bin/fbus status        # 查看正在后台运行的开发服务
 ~/.local/bin/fbus attach        # 进入后台 tmux 房间盯屏 (Ctrl+B 松开按 D 退出)
-~/.local/bin/fbus worktree list # 查看当前并发子任务的隔离目录
+~/.local/bin/fbus worktree list # 查看当前活跃的隔离工作区目录
 ./uninstall.sh                  # 一键停止并卸载服务
 ```
 
