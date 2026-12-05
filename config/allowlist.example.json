@@ -1,0 +1,68 @@
+{
+  "version": "1.1",
+  "tmux_session": "folderbus",
+  "extra_env": {
+    "LANG": "en_US.UTF-8",
+    "LC_ALL": "en_US.UTF-8",
+    "FORCE_COLOR": "0",
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "allowed_roots": [
+    "~/Projects",
+    "~/Developer",
+    "~/Workspace",
+    "~/Desktop",
+    "/tmp"
+  ],
+  "denied_path_fragments": [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    "secrets",
+    "Library/Keychains",
+    ".mcp-auth"
+  ],
+  "allowed_binaries": [
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "node",
+    "bun",
+    "deno",
+    "python3",
+    "pytest",
+    "uv",
+    "ruff",
+    "pyright",
+    "mypy",
+    "sg",
+    "ast-grep",
+    "rg",
+    "git",
+    "gh",
+    "colab",
+    "cargo",
+    "rustc",
+    "go",
+    "make",
+    "tsc",
+    "vitest",
+    "jest",
+    "playwright",
+    "curl"
+  ],
+  "block_inline_eval": true,
+  "blocked_arg_prefixes": [
+    ["git", "push", "--force"],
+    ["git", "push", "-f"],
+    ["git", "reset", "--hard"],
+    ["git", "clean", "-fd"],
+    ["npm", "publish"],
+    ["pnpm", "publish"]
+  ],
+  "max_timeout_sec": 600,
+  "default_timeout_sec": 120,
+  "max_log_bytes": 5242880
+}

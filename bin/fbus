@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""
+fbus - 4-letter unified CLI for gemini-folderbus
+Commands:
+  fbus ping | doctor
+  fbus run --cwd <dir> -- <argv...>
+  fbus wait <job_id>
+  fbus start <name> --cwd <dir> [--ready <regex>] -- <argv...>
+  fbus status [name] | logs <name> | stop <name> | attach [name]
+  fbus worktree create|list|diff|cleanup ...
+  fbus intel outline|defs|refs|ast-search|diagnostics ...
+  fbus browser <tool|list_tools|reset> ['<json_args>'] | browser-wait <req_id>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+sys.path.insert(0, str(SRC_DIR))
+
+from folderbus.common import default_safe_path, expand_user_path, resolve_base_dir  # noqa: E402
+
+
+def submit_and_wait(base_dir: Path, payload: dict[str, Any], wait_sec: float = 130.0) -> dict[str, Any]:
+    job_id = payload.get("job_id") or f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    payload["job_id"] = job_id
+
+    inbox = base_dir / "inbox"
+    outbox = base_dir / "outbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    outbox.mkdir(parents=True, exist_ok=True)
+
+    tmp = inbox / f".{job_id}.tmp"
+    dst = inbox / f"{job_id}.json"
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, dst)
+
+    res_file = outbox / f"{job_id}.json"
+    deadline = time.time() + wait_sec
+    while time.time() < deadline:
+        if res_file.exists():
+            return json.loads(res_file.read_text(encoding="utf-8"))
+        time.sleep(0.2)
+
+    return {
+        "ok": False,
+        "status": "client_wait_timeout",
+        "job_id": job_id,
+        "error": (
+            f"Timed out after {wait_sec}s waiting for daemon response at {res_file}. "
+            f"Install & start the host LaunchAgent first: bash {REPO_ROOT / 'install.sh'}"
+        ),
+    }
+
+
+def run_host_module(base_dir: Path, mod_file: str, mod_args: list[str], cwd: str, timeout: int = 120) -> int:
+    script_path = SRC_DIR / "folderbus" / mod_file
+    res = submit_and_wait(
+        base_dir,
+        {
+            "action": "run",
+            "cwd": cwd,
+            "argv": ["python3", str(script_path), *mod_args],
+            "timeout_sec": timeout,
+            "tail_lines": 500,
+        },
+        wait_sec=timeout + 10.0,
+    )
+    if not res.get("status"):
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1
+    log_file = Path(res.get("log_file", ""))
+    if log_file.exists():
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        body_lines = lines[2:] if len(lines) >= 2 and lines[0].startswith("$ (cd ") else lines
+        body = "\n".join(body_lines).strip()
+        if body:
+            print(body)
+            return 0 if res.get("exit_code") == 0 else 1
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+def ensure_browser_bridge_alive(base_dir: Path) -> None:
+    hb_file = base_dir / "state" / "browser-bridge-heartbeat.json"
+    if hb_file.exists():
+        try:
+            hb = json.loads(hb_file.read_text(encoding="utf-8"))
+            if (time.time() - float(hb.get("updated_at", 0))) < 15.0:
+                return
+        except Exception:
+            pass
+
+    bridge_script = SRC_DIR / "folderbus" / "browser_bridge.py"
+    res = submit_and_wait(
+        base_dir,
+        {
+            "action": "service_start",
+            "service_name": "agent360-bridge",
+            "cwd": str(base_dir),
+            "argv": ["python3", "-u", str(bridge_script)],
+            "restart": True,
+            "ready_pattern": "AGENT360_BRIDGE_READY",
+            "ready_timeout_sec": 8.0,
+        },
+        wait_sec=15.0,
+    )
+    if not res.get("ok"):
+        raise RuntimeError(f"Failed to auto-start agent360-bridge: {res}")
+
+
+def submit_browser_and_wait(base_dir: Path, payload: dict[str, Any], wait_sec: float = 95.0) -> dict[str, Any]:
+    ensure_browser_bridge_alive(base_dir)
+    req_id = payload.get("req_id") or f"br-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    payload["req_id"] = req_id
+
+    binbox = base_dir / "browser-inbox"
+    boutbox = base_dir / "browser-outbox"
+    binbox.mkdir(parents=True, exist_ok=True)
+    boutbox.mkdir(parents=True, exist_ok=True)
+
+    tmp = binbox / f".{req_id}.tmp"
+    dst = binbox / f"{req_id}.json"
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, dst)
+
+    res_file = boutbox / f"{req_id}.json"
+    deadline = time.time() + wait_sec
+    while time.time() < deadline:
+        if res_file.exists():
+            return json.loads(res_file.read_text(encoding="utf-8"))
+        time.sleep(0.15)
+    return {"ok": False, "status": "browser_wait_timeout", "req_id": req_id}
+
+
+def cmd_doctor(base_dir: Path) -> int:
+    spath = default_safe_path()
+    tools = {}
+    for b in ("python3", "tmux", "git", "gh", "rg", "sg", "pyright", "tsc", "ruff", "npx", "colab"):
+        tools[b] = shutil.which(b, path=spath)
+    hb_path = base_dir / "state" / "heartbeat.json"
+    hb = json.loads(hb_path.read_text(encoding="utf-8")) if hb_path.exists() else None
+    print(
+        json.dumps(
+            {
+                "base_dir": str(base_dir),
+                "allowlist_exists": (base_dir / "allowlist.json").exists(),
+                "daemon_heartbeat": hb,
+                "detected_binaries": tools,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="fbus", description="gemini-folderbus unified CLI")
+    parser.add_argument("--base-dir", default=None, help="Override FOLDERBUS_HOME directory")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("ping", help="Check host daemon health, tmux status, and outbound network")
+    sub.add_parser("doctor", help="Inspect detected local toolchains and daemon heartbeat")
+
+    p_run = sub.add_parser("run", help="Submit a one-shot allowlisted command and wait for output")
+    p_run.add_argument("--cwd", default=os.getcwd())
+    p_run.add_argument("--timeout", type=int, default=120)
+    p_run.add_argument("--tail", type=int, default=60)
+    p_run.add_argument("argv", nargs=argparse.REMAINDER)
+
+    p_start = sub.add_parser("start", help="Start or restart a persistent tmux service")
+    p_start.add_argument("name")
+    p_start.add_argument("--cwd", default=os.getcwd())
+    p_start.add_argument("--restart", action="store_true")
+    p_start.add_argument("--ready", default=None)
+    p_start.add_argument("--ready-timeout", type=float, default=10.0)
+    p_start.add_argument("argv", nargs=argparse.REMAINDER)
+
+    p_status = sub.add_parser("status", help="List managed persistent services and health")
+    p_status.add_argument("name", nargs="?", default=None)
+    p_status.add_argument("--tail", type=int, default=25)
+
+    p_stop = sub.add_parser("stop", help="Stop a managed persistent service")
+    p_stop.add_argument("name")
+
+    p_logs = sub.add_parser("logs", help="Read clean logs of a managed service from disk")
+    p_logs.add_argument("name")
+    p_logs.add_argument("-n", "--lines", type=int, default=60)
+
+    p_attach = sub.add_parser("attach", help="Attach interactive terminal to the folderbus tmux session")
+    p_attach.add_argument("name", nargs="?", default=None)
+
+    p_wait = sub.add_parser("wait", help="Wait for a previously submitted job_id in outbox/")
+    p_wait.add_argument("job_id")
+    p_wait.add_argument("--timeout", type=float, default=120.0)
+
+    p_br = sub.add_parser("browser", help="Invoke an Agent360 browser_* tool via persistent bridge")
+    p_br.add_argument("tool")
+    p_br.add_argument("args_json", nargs="?", default="{}")
+    p_br.add_argument("--timeout", type=float, default=90.0)
+
+    p_bwait = sub.add_parser("browser-wait", help="Wait for browser-inbox/<req_id>.json response")
+    p_bwait.add_argument("req_id")
+    p_bwait.add_argument("--timeout", type=float, default=120.0)
+
+    p_wt = sub.add_parser("worktree", help="Manage isolated Git worktrees for parallel subagents")
+    p_wt.add_argument("wt_args", nargs=argparse.REMAINDER)
+
+    p_intel = sub.add_parser("intel", help="AST symbol outline, defs, refs, ast-search, & compiler diagnostics")
+    p_intel.add_argument("intel_args", nargs=argparse.REMAINDER)
+
+    args = parser.parse_args()
+    base_dir = resolve_base_dir(args.base_dir)
+
+    if args.cmd == "doctor":
+        return cmd_doctor(base_dir)
+
+    if args.cmd == "ping":
+        res = submit_and_wait(base_dir, {"action": "ping"}, wait_sec=10.0)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "run":
+        argv = list(args.argv)
+        if argv and argv[0] == "--":
+            argv = argv[1:]
+        res = submit_and_wait(
+            base_dir,
+            {"action": "run", "cwd": args.cwd, "argv": argv, "timeout_sec": args.timeout, "tail_lines": args.tail},
+            wait_sec=args.timeout + 10.0,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "start":
+        argv = list(args.argv)
+        if argv and argv[0] == "--":
+            argv = argv[1:]
+        res = submit_and_wait(
+            base_dir,
+            {
+                "action": "service_start",
+                "service_name": args.name,
+                "cwd": args.cwd,
+                "argv": argv,
+                "restart": args.restart,
+                "ready_pattern": args.ready,
+                "ready_timeout_sec": args.ready_timeout,
+            },
+            wait_sec=args.ready_timeout + 10.0,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "status":
+        res = submit_and_wait(
+            base_dir,
+            {"action": "service_status", "service_name": args.name, "tail_lines": args.tail},
+            wait_sec=10.0,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "stop":
+        res = submit_and_wait(base_dir, {"action": "service_stop", "service_name": args.name}, wait_sec=15.0)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "logs":
+        log_file = base_dir / "logs" / f"{args.name}.log"
+        if not log_file.exists():
+            print(f"Log file not found: {log_file}", file=sys.stderr)
+            return 1
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join(lines[-args.lines :]))
+        return 0
+
+    if args.cmd == "attach":
+        cfg_file = base_dir / "allowlist.json"
+        cfg = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
+        sock = str(expand_user_path(cfg["tmux_socket"])) if cfg.get("tmux_socket") else str(base_dir / "state" / "tmux.sock")
+        session = cfg.get("tmux_session", "folderbus")
+        target = f"{session}:{args.name}" if args.name else session
+        tmux_bin = shutil.which("tmux", path=default_safe_path()) or "tmux"
+        os.execvp(tmux_bin, [tmux_bin, "-S", sock, "attach", "-t", target])
+
+    if args.cmd == "wait":
+        res_file = base_dir / "outbox" / f"{args.job_id}.json"
+        deadline = time.time() + args.timeout
+        while time.time() < deadline:
+            if res_file.exists():
+                data = json.loads(res_file.read_text(encoding="utf-8"))
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+                return 0 if data.get("ok") else 1
+            time.sleep(0.2)
+        print(json.dumps({"ok": False, "status": "wait_timeout", "job_id": args.job_id}))
+        return 1
+
+    if args.cmd == "browser":
+        if args.tool == "list_tools":
+            payload: dict[str, Any] = {"action": "list_tools", "timeout_sec": args.timeout}
+        elif args.tool == "reset":
+            payload = {"action": "reset_session", "timeout_sec": 15.0}
+        else:
+            payload = {
+                "action": "call",
+                "tool": args.tool,
+                "arguments": json.loads(args.args_json),
+                "timeout_sec": args.timeout,
+            }
+        res = submit_browser_and_wait(base_dir, payload, wait_sec=args.timeout + 10.0)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "browser-wait":
+        ensure_browser_bridge_alive(base_dir)
+        res_file = base_dir / "browser-outbox" / f"{args.req_id}.json"
+        deadline = time.time() + args.timeout
+        while time.time() < deadline:
+            if res_file.exists():
+                data = json.loads(res_file.read_text(encoding="utf-8"))
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+                return 0 if data.get("ok") else 1
+            time.sleep(0.15)
+        print(json.dumps({"ok": False, "status": "browser_wait_timeout", "req_id": args.req_id}))
+        return 1
+
+    if args.cmd == "worktree":
+        wt_args = list(args.wt_args)
+        if wt_args and wt_args[0] == "--":
+            wt_args = wt_args[1:]
+        return run_host_module(
+            base_dir,
+            "worktree_mgr.py",
+            ["--base-dir", str(base_dir), *wt_args],
+            cwd=str(base_dir),
+            timeout=60,
+        )
+
+    if args.cmd == "intel":
+        intel_args = list(args.intel_args)
+        if intel_args and intel_args[0] == "--":
+            intel_args = intel_args[1:]
+        if intel_args and intel_args[0] == "diagnostics":
+            return run_host_module(base_dir, "code_intel.py", intel_args, cwd=str(base_dir), timeout=120)
+        proc = subprocess.run([sys.executable, str(SRC_DIR / "folderbus" / "code_intel.py"), *intel_args])
+        return proc.returncode
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

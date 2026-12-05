@@ -1,0 +1,18 @@
+# Runtime queue & state directories
+allowlist.json
+inbox/
+processing/
+outbox/
+browser-inbox/
+browser-processing/
+browser-outbox/
+logs/
+state/
+worktrees/
+
+# Python & macOS artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
