@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """
-Zero-dependency automated test suite for gemini-folderbus.
-Runs cleanly on both macOS and Linux CI without network access.
+Zero-dependency automated test suite for gemini-folderbus v2.0.
+Covers:
+- Permissive default execution + High-Risk Denylist circuit breaker
+- Optional `security_mode: "allowlist"` dual-mode compatibility
+- Dynamic login PATH extraction + 0-restart auto-refresh & retry on command-not-found + `env_check`
+- TDD Red->Green loop, persistent service streaming, Git Worktree + AST intel, and MCP stdio bridge
 """
 
 import json
@@ -19,6 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FBUS_BIN = REPO_ROOT / "bin" / "fbus"
 DAEMON_PY = REPO_ROOT / "src" / "folderbus" / "daemon.py"
 MCP_PY = REPO_ROOT / "src" / "folderbus" / "mcp_server.py"
+sys.path.insert(0, str(REPO_ROOT / "src"))
+from folderbus.common import real_user_home  # noqa: E402
 
 
 def submit_job(base_dir: Path, job_id: str, payload: dict, timeout: float = 10.0) -> dict:
@@ -34,7 +40,7 @@ def submit_job(base_dir: Path, job_id: str, payload: dict, timeout: float = 10.0
     while time.time() < deadline:
         if out.exists():
             return json.loads(out.read_text(encoding="utf-8"))
-        time.sleep(0.1)
+        time.sleep(0.08)
     raise TimeoutError(f"Timed out waiting for {job_id}")
 
 
@@ -48,13 +54,15 @@ class FolderBusEndToEndTest(unittest.TestCase):
         cls.tmp_root = Path(tempfile.mkdtemp(prefix="fbus-ci-"))
         cls.bus_dir = cls.tmp_root / "bus"
         cls.demo_repo = cls.tmp_root / "demo-repo"
+        cls.dyn_bin_dir = cls.tmp_root / "dyn-bin"
         cls.bus_dir.mkdir(parents=True)
         cls.demo_repo.mkdir(parents=True)
+        cls.dyn_bin_dir.mkdir(parents=True)
 
         cfg = json.loads((REPO_ROOT / "config" / "allowlist.example.json").read_text(encoding="utf-8"))
         cfg["allowed_roots"] = [str(cls.tmp_root.resolve()), str(REPO_ROOT.resolve()), "/tmp"]
         py_bin_dir = str(Path(sys.executable).resolve().parent)
-        cfg["safe_path"] = f"{py_bin_dir}:/opt/homebrew/bin:/usr/local/bin:{os.environ.get('PATH', '/usr/bin:/bin')}"
+        cfg["prepend_path"] = [py_bin_dir]
         (cls.bus_dir / "allowlist.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
         cls.daemon = subprocess.Popen(
@@ -64,7 +72,7 @@ class FolderBusEndToEndTest(unittest.TestCase):
             text=True,
         )
         ping = submit_job(cls.bus_dir, "boot-ping", {"action": "ping"})
-        assert ping["ok"] is True
+        assert ping["ok"] is True and ping["security_mode"] == "permissive", ping
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -75,7 +83,8 @@ class FolderBusEndToEndTest(unittest.TestCase):
             cls.daemon.kill()
         shutil.rmtree(cls.tmp_root, ignore_errors=True)
 
-    def test_01_allowlist_security_gates(self) -> None:
+    def test_01_permissive_and_high_risk_denylist_gates(self) -> None:
+        # Outside allowed_roots is still rejected
         outside = submit_job(
             self.bus_dir,
             "sec-outside",
@@ -83,26 +92,90 @@ class FolderBusEndToEndTest(unittest.TestCase):
         )
         self.assertEqual(outside["status"], "rejected_by_allowlist")
 
-        unlisted = submit_job(
+        # Permissive mode runs standard OS CLIs without explicit allowlisting
+        uname_res = submit_job(
             self.bus_dir,
-            "sec-unlisted",
-            {"action": "run", "cwd": str(self.demo_repo), "argv": ["not_allowed_cmd"]},
+            "perm-uname",
+            {"action": "run", "cwd": str(self.demo_repo), "argv": ["uname", "-s"]},
         )
-        self.assertEqual(unlisted["status"], "rejected_by_allowlist")
+        self.assertTrue(uname_res["ok"])
 
-        inline_py = submit_job(
-            self.bus_dir,
-            "sec-inline",
-            {"action": "run", "cwd": str(self.demo_repo), "argv": ["python3", "-c", "1+1"]},
-        )
-        self.assertEqual(inline_py["status"], "rejected_by_allowlist")
+        # High-risk Denylist blocks privilege escalation, power, keychain dump, disk format/dd, and root/home rm
+        uhome = str(real_user_home())
+        denylist_cases = [
+            ("deny-sudo", ["sudo", "whoami"]),
+            ("deny-su", ["su", "-", "root"]),
+            ("deny-csrutil", ["csrutil", "status"]),
+            ("deny-dscl", ["dscl", ".", "-list", "/Users"]),
+            ("deny-shutdown", ["shutdown", "-h", "now"]),
+            ("deny-reboot", ["reboot"]),
+            ("deny-halt", ["halt"]),
+            ("deny-keychain-dump", ["security", "dump-keychain"]),
+            ("deny-keychain-pw", ["security", "find-generic-password", "-w", "-s", "demo"]),
+            ("deny-diskutil", ["diskutil", "eraseDisk", "APFS", "Demo", "/dev/disk9"]),
+            ("deny-mkfs", ["mkfs.ext4", "/dev/disk9"]),
+            ("deny-dd", ["dd", "if=/dev/zero", "of=/dev/disk9"]),
+            ("deny-rm-root", ["rm", "-rf", "/"]),
+            ("deny-rm-tilde", ["rm", "-rf", "~"]),
+            ("deny-rm-home-env", ["rm", "-rf", "$HOME"]),
+            ("deny-rm-users", ["rm", "-rf", "/Users"]),
+            ("deny-rm-uhome", ["rm", "-rf", uhome]),
+            ("deny-sh-sudo", ["sh", "-c", "sudo id"]),
+        ]
+        for cid, argv in denylist_cases:
+            res = submit_job(self.bus_dir, cid, {"action": "run", "cwd": str(self.demo_repo), "argv": argv})
+            self.assertFalse(res["ok"], f"{cid} should be blocked: {res}")
+            self.assertEqual(res["status"], "rejected_by_denylist", f"{cid} wrong status: {res}")
 
-        blocked_pub = submit_job(
+        # Normal project directory rm -rf (dist / node_modules) MUST succeed
+        (self.demo_repo / "dist").mkdir(exist_ok=True)
+        (self.demo_repo / "dist" / "app.js").write_text("1\n", encoding="utf-8")
+        clean_res = submit_job(
             self.bus_dir,
-            "sec-npm-pub",
-            {"action": "run", "cwd": str(self.demo_repo), "argv": ["npm", "publish"]},
+            "safe-rm-dist",
+            {"action": "run", "cwd": str(self.demo_repo), "argv": ["rm", "-rf", "dist"]},
         )
-        self.assertEqual(blocked_pub["status"], "rejected_by_allowlist")
+        self.assertTrue(clean_res["ok"], clean_res)
+        self.assertFalse((self.demo_repo / "dist").exists())
+
+    def test_01b_dual_mode_allowlist_and_dynamic_path_refresh(self) -> None:
+        env_chk = submit_job(self.bus_dir, "env-chk", {"action": "env_check"})
+        self.assertTrue(env_chk["ok"])
+        self.assertEqual(env_chk["security_mode"], "permissive")
+        self.assertGreaterEqual(env_chk["path_info"]["entries_count"], 5)
+
+        # Verify 0-restart dynamic PATH refresh when a newly added CLI is invoked
+        cfg_file = self.bus_dir / "allowlist.json"
+        cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+        cfg["extra_path_dirs"] = [*cfg.get("extra_path_dirs", []), str(self.dyn_bin_dir)]
+        cfg_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+        mock_cli = self.dyn_bin_dir / "fbus_new_cli_tool"
+        mock_cli.write_text("#!/bin/sh\necho DYNAMIC_PATH_OK\n", encoding="utf-8")
+        os.chmod(mock_cli, 0o755)
+
+        dyn_res = submit_job(
+            self.bus_dir,
+            "dyn-cli",
+            {"action": "run", "cwd": str(self.demo_repo), "argv": ["fbus_new_cli_tool"]},
+        )
+        self.assertTrue(dyn_res["ok"], dyn_res)
+        self.assertIn("DYNAMIC_PATH_OK", dyn_res["output_tail"])
+        self.assertTrue(dyn_res.get("path_auto_refreshed"))
+
+        # Verify optional strict allowlist mode compatibility
+        cfg["security_mode"] = "allowlist"
+        cfg_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        try:
+            strict_res = submit_job(
+                self.bus_dir,
+                "strict-unlisted",
+                {"action": "run", "cwd": str(self.demo_repo), "argv": ["fbus_new_cli_tool"]},
+            )
+            self.assertEqual(strict_res["status"], "rejected_by_allowlist")
+        finally:
+            cfg["security_mode"] = "permissive"
+            cfg_file.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
     def test_02_tdd_red_to_green_loop(self) -> None:
         (self.demo_repo / "math_util.py").write_text("def mul(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")

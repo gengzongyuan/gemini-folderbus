@@ -1,31 +1,37 @@
 ---
 name: folderbus-harness
-description: Execute allowlisted networked commands, TDD test loops, persistent tmux dev servers, local git/gh and Google Colab CLI tasks, parallel Git worktrees, and AST/LSP compiler diagnostics on macOS with zero approval popups via gemini-folderbus (fbus).
+description: Execute local CLI & networked commands (docker, docker compose, npm, pnpm, uv, pytest, git, gh, colab, etc.), persistent tmux dev servers, parallel Git worktrees, and AST/LSP compiler diagnostics on macOS with zero approval popups via gemini-folderbus (fbus).
 ---
 # folderbus-harness
 
 Turn a sandboxed macOS desktop AI assistant into a full-stack coding agent with zero approval popups by routing execution through the host `gemini-folderbus` (`fbus`) daemon.
 
+## Architecture Highlights (v2.0)
+
+- **Permissive Default + High-Risk Denylist Circuit Breaker**: By default (`security_mode: "permissive"`), ALL installed local CLI tools (`docker`, `docker compose`, `orbctl`, `kubectl`, `pnpm`, `uv`, `cargo`, `go`, `ffmpeg`, `gh`, `colab`, etc.) execute with zero popups — no manual binary allowlisting required. Only genuine system-destructive or privilege-escalation operations (`sudo`, `su`, `csrutil`, `dscl`, `shutdown`/`reboot`/`halt`, `security dump-keychain` / `find-*-password -w`, `diskutil erase*`, `mkfs*`, `dd of=/dev/r?disk*`, and `rm` targeting `/`, `~`, `$HOME`, `/Users`, or the user home root itself) are blocked. Normal project cleanups (`rm -rf node_modules dist build`) are allowed.
+- **Dynamic Login PATH Sync + 0-Restart Auto-Refresh**: On startup, `daemon.py` extracts the user's real interactive login `$PATH` via `/bin/zsh -lic` and merges common tool paths (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.docker/bin`, `~/.orbstack/bin`, `/Applications/Docker.app/Contents/Resources/bin`, `~/.cargo/bin`, `~/go/bin`). If any newly installed CLI command triggers `command not found`, the daemon automatically re-syncs the login `$PATH` and retries once with zero restart.
+- **Never Misjudge Installed Host Software from the Sandbox Shell**: The desktop app's built-in non-login sandbox hides `/opt/homebrew`, `/Applications/Docker.app`, and user `.zshrc` paths. Always check `fbus env-check` or run commands via `fbus run` instead of assuming a tool (like Docker) is missing on the host Mac.
+
 ## Critical Boundary: Main Desktop Session vs. Cloud Subagents
 
 - **Connected Folders and local file/command tools exist ONLY in the main macOS Desktop window session.**
 - Asynchronous subagents spawned via `invoke_subagent` run in **isolated pure-cloud sandboxes** and NEVER inherit local Mac folder mounts or `fbus` access.
-- **Keep Local Work in the Main Session**: Never delegate local disk scans, `fbus`, local `gh`, `colab`, `tmux`, or Chrome `agent360` tasks to `invoke_subagent`. To execute multiple local tasks concurrently, submit multiple JSON jobs in parallel to `<folderbus_dir>/inbox/<job_id>.json` from the main session (`daemon.py` runs a 6-worker thread pool) and collect results with `fbus wait`.
-- **Use Cloud Subagents for Cloud-Only Work**: Reserve `invoke_subagent` for parallel web research, Google Workspace/Drive scans, or cloud-hosted MCPs (such as remote GitHub MCPs, which will not taint or lock local tools in the parent desktop session).
+- **Keep Local Work in the Main Session**: Never delegate local disk scans, `fbus`, `docker`, local `gh`, `colab`, `tmux`, or Chrome `agent360` tasks to `invoke_subagent`. Submit multiple JSON jobs concurrently to `<folderbus_dir>/inbox/<job_id>.json` from the main session (`daemon.py` runs a 6-worker thread pool) and collect results with `fbus wait`.
+- **Use Cloud Subagents for Cloud-Only Work**: Reserve `invoke_subagent` for parallel web research, Google Workspace/Drive scans, or cloud-hosted MCPs (which will not taint or lock local tools in the parent desktop session).
 
 ## Steps
 
-### 1. Run One-Shot TDD & Networked Commands (`fbus run` / `inbox`)
+### 1. Check Active Host Environment & Run Commands (`fbus env-check` / `fbus run`)
 
 Run `fbus` (`~/.local/bin/fbus`) via local offline command (`RequiresNetworkAccess=false`) or submit JSON directly to `<folderbus_dir>/inbox/<job_id>.json`:
 
 ```bash
 ~/.local/bin/fbus ping
+~/.local/bin/fbus env-check
+~/.local/bin/fbus run --cwd ~/Projects/my-app -- docker compose ps
 ~/.local/bin/fbus run --cwd ~/Projects/my-app -- pnpm test
 ~/.local/bin/fbus run --cwd ~/Projects/my-app -- gh pr list
 ```
-
-All commands execute as structured `argv` arrays (`shell=False`) strictly validated against `allowlist.json`.
 
 ### 2. Manage Persistent Dev Servers (`fbus start` / `status` / `logs` / `stop`)
 
@@ -65,5 +71,5 @@ Prefer 1-step AST and compiler queries over multi-step regex `grep` loops:
 
 ## Gotchas
 
-- **Respect allowlist boundaries**: commands run only inside directories listed under `allowed_roots` in `allowlist.json`, and inline eval flags (`python3 -c`, `node -e`) as well as destructive prefixes (`git push --force`, `npm publish`) are blocked by default.
+- **Respect workspace & denylist boundaries**: commands run inside `allowed_roots` in `allowlist.json` (`shell=False`), sensitive credential folders (`.ssh`, `.aws`, `Library/Keychains`) are blocked, and system-destructive commands are tripped by the high-risk denylist. Optional strict binary allowlisting remains available via `"security_mode": "allowlist"`.
 - **Avoid raw `curl` + URLs on command lines**: some desktop clients apply static filters to shell strings containing `curl` and URLs; write JSON payloads directly to `inbox/<job_id>.json` and run `fbus wait <job_id>` instead.

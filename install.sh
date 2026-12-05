@@ -5,7 +5,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLIST_LABEL="io.github.folderbus.daemon"
 PLIST_PATH="${HOME}/Library/LaunchAgents/${PLIST_LABEL}.plist"
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${HOME}/.docker/bin:${HOME}/.orbstack/bin:/Applications/Docker.app/Contents/Resources/bin:${HOME}/.cargo/bin:${PATH}"
 
 PYTHON_BIN="$(command -v python3 || true)"
 if [ -z "$PYTHON_BIN" ]; then
@@ -63,7 +63,7 @@ for c in candidates:
 cfg["allowed_roots"] = roots
 (repo_dir / "allowlist.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PY
-  echo "==> Auto-configured allowlist.json with your local project folders."
+  echo "==> Auto-configured allowlist.json (security_mode=permissive) with your local project folders."
 fi
 
 ln -sf "${REPO_DIR}/bin/fbus" "${HOME}/.local/bin/fbus"
@@ -99,7 +99,7 @@ cat > "$PLIST_PATH" <<EOF
     <key>FOLDERBUS_HOME</key>
     <string>${REPO_DIR}</string>
     <key>PATH</key>
-    <string>/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${HOME}/.cargo/bin:${HOME}/go/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:${HOME}/.local/bin:${HOME}/.docker/bin:${HOME}/.orbstack/bin:/Applications/Docker.app/Contents/Resources/bin:${HOME}/.cargo/bin:${HOME}/go/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>HOME</key>
     <string>${HOME}</string>
     <key>LANG</key>
@@ -117,20 +117,18 @@ cat > "$PLIST_PATH" <<EOF
 </plist>
 EOF
 
-launchctl bootout "gui/$(id -u)/${PLIST_LABEL}" >/dev/null 2>&1 || true
-if [ -S "$SOCK_PATH" ] && [ -n "$TMUX_BIN" ]; then
-  "$TMUX_BIN" -S "$SOCK_PATH" kill-server >/dev/null 2>&1 || true
-  rm -f "$SOCK_PATH"
+if launchctl print "gui/$(id -u)/${PLIST_LABEL}" >/dev/null 2>&1; then
+  launchctl kickstart -k "gui/$(id -u)/${PLIST_LABEL}"
+else
+  launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
+  launchctl kickstart -k "gui/$(id -u)/${PLIST_LABEL}"
 fi
-
-launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
-launchctl kickstart -k "gui/$(id -u)/${PLIST_LABEL}"
 
 sleep 0.8
 "${REPO_DIR}/bin/fbus" ping >/dev/null
 
 echo ""
-echo "✅ Installed! Background service is live."
+echo "✅ Installed! Background service is live (Permissive + High-Risk Denylist + Dynamic Login PATH)."
 echo ""
 echo "👉 STEP 2: In macOS Gemini Desktop, click '+' -> 'Connect Folder' and select your home or project folder."
 echo "👉 STEP 3: Copy the 1-line prompt from README.zh-CN.md (or README.md) into Gemini Chat to auto-install the Skill!"

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-fbus - 4-letter unified CLI for gemini-folderbus
+fbus - 4-letter unified CLI for gemini-folderbus (v2.0)
 Commands:
-  fbus ping | doctor
+  fbus ping | env-check [--refresh] | reload | doctor
   fbus run --cwd <dir> -- <argv...>
   fbus wait <job_id>
   fbus start <name> --cwd <dir> [--ready <regex>] -- <argv...>
@@ -147,7 +147,7 @@ def submit_browser_and_wait(base_dir: Path, payload: dict[str, Any], wait_sec: f
 def cmd_doctor(base_dir: Path) -> int:
     spath = default_safe_path()
     tools = {}
-    for b in ("python3", "tmux", "git", "gh", "rg", "sg", "pyright", "tsc", "ruff", "npx", "colab"):
+    for b in ("docker", "docker-compose", "orbctl", "python3", "tmux", "git", "gh", "rg", "sg", "pyright", "tsc", "ruff", "npx", "colab"):
         tools[b] = shutil.which(b, path=spath)
     hb_path = base_dir / "state" / "heartbeat.json"
     hb = json.loads(hb_path.read_text(encoding="utf-8")) if hb_path.exists() else None
@@ -171,10 +171,15 @@ def main() -> int:
     parser.add_argument("--base-dir", default=None, help="Override FOLDERBUS_HOME directory")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("ping", help="Check host daemon health, tmux status, and outbound network")
-    sub.add_parser("doctor", help="Inspect detected local toolchains and daemon heartbeat")
+    sub.add_parser("ping", help="Check host daemon health, security mode, tmux status, and outbound network")
 
-    p_run = sub.add_parser("run", help="Submit a one-shot allowlisted command and wait for output")
+    p_env = sub.add_parser("env-check", help="Inspect daemon security mode, active login PATH, denylist rules, and detected CLI tools")
+    p_env.add_argument("--refresh", action="store_true", help="Force re-syncing login shell PATH from /bin/zsh -lic before reporting")
+
+    sub.add_parser("reload", help="Gracefully restart daemon process via launchd KeepAlive")
+    sub.add_parser("doctor", help="Inspect detected local toolchains and daemon heartbeat offline")
+
+    p_run = sub.add_parser("run", help="Submit a one-shot command (permissive + high-risk denylist) and wait for output")
     p_run.add_argument("--cwd", default=os.getcwd())
     p_run.add_argument("--timeout", type=int, default=120)
     p_run.add_argument("--tail", type=int, default=60)
@@ -229,6 +234,16 @@ def main() -> int:
 
     if args.cmd == "ping":
         res = submit_and_wait(base_dir, {"action": "ping"}, wait_sec=10.0)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "env-check":
+        res = submit_and_wait(base_dir, {"action": "env_check", "refresh": bool(args.refresh)}, wait_sec=10.0)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if args.cmd == "reload":
+        res = submit_and_wait(base_dir, {"action": "reload"}, wait_sec=10.0)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res.get("ok") else 1
 

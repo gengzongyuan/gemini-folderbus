@@ -1,6 +1,20 @@
 {
-  "version": "1.1",
+  "version": "2.0",
+  "security_mode": "permissive",
   "tmux_session": "folderbus",
+  "extra_path_dirs": [
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "~/.local/bin",
+    "~/.docker/bin",
+    "~/.orbstack/bin",
+    "/Applications/Docker.app/Contents/Resources/bin",
+    "/Applications/OrbStack.app/Contents/MacOS/xbin",
+    "~/.cargo/bin",
+    "~/go/bin"
+  ],
   "extra_env": {
     "LANG": "en_US.UTF-8",
     "LC_ALL": "en_US.UTF-8",
@@ -12,6 +26,7 @@
     "~/Developer",
     "~/Workspace",
     "~/Desktop",
+    "~/Documents",
     "/tmp"
   ],
   "denied_path_fragments": [
@@ -22,6 +37,19 @@
     "secrets",
     "Library/Keychains",
     ".mcp-auth"
+  ],
+  "denied_binaries": [
+    "sudo",
+    "su",
+    "csrutil",
+    "dscl",
+    "visudo",
+    "doas",
+    "pkexec",
+    "shutdown",
+    "reboot",
+    "halt",
+    "poweroff"
   ],
   "allowed_binaries": [
     "npm",
@@ -51,17 +79,14 @@
     "vitest",
     "jest",
     "playwright",
+    "docker",
+    "docker-compose",
+    "orbctl",
+    "kubectl",
     "curl"
   ],
-  "block_inline_eval": true,
-  "blocked_arg_prefixes": [
-    ["git", "push", "--force"],
-    ["git", "push", "-f"],
-    ["git", "reset", "--hard"],
-    ["git", "clean", "-fd"],
-    ["npm", "publish"],
-    ["pnpm", "publish"]
-  ],
+  "block_inline_eval": false,
+  "blocked_arg_prefixes": [],
   "max_timeout_sec": 600,
   "default_timeout_sec": 120,
   "max_log_bytes": 5242880

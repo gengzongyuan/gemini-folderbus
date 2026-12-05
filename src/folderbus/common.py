@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared path resolution, atomic JSON I/O, and log helpers for gemini-folderbus."""
+"""Shared path resolution, login shell PATH extraction, atomic JSON I/O, and log helpers for gemini-folderbus."""
 
 from __future__ import annotations
 
@@ -7,11 +7,16 @@ import json
 import os
 import pwd
 import re
+import shutil
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
 ANSI_RE = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+
+PATH_MARKER_START = "__FBUS_PATH__"
+PATH_MARKER_END = "__END__"
 
 
 def real_user_home() -> Path:
@@ -25,22 +30,35 @@ def real_user_home() -> Path:
     return Path.home().resolve()
 
 
+def real_username() -> str:
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except Exception:
+        return os.environ.get("USER", "user")
+
+
 def expand_user_path(raw: str, home: Path | None = None) -> Path:
     h = home or real_user_home()
     if raw == "~":
         return h
     if raw.startswith("~/"):
         return (h / raw[2:]).resolve()
-    return Path(os.path.expandvars(raw)).expanduser().resolve()
+    expanded = raw.replace("${HOME}", str(h)).replace("$HOME", str(h))
+    return Path(os.path.expandvars(expanded)).expanduser().resolve()
 
 
-def default_safe_path(home: Path | None = None) -> str:
+def fallback_common_dirs(home: Path | None = None) -> list[str]:
     h = home or real_user_home()
-    entries = [
+    return [
         "/opt/homebrew/bin",
         "/opt/homebrew/sbin",
         "/usr/local/bin",
+        "/usr/local/sbin",
         str(h / ".local" / "bin"),
+        str(h / ".docker" / "bin"),
+        str(h / ".orbstack" / "bin"),
+        "/Applications/Docker.app/Contents/Resources/bin",
+        "/Applications/OrbStack.app/Contents/MacOS/xbin",
         str(h / ".cargo" / "bin"),
         str(h / "go" / "bin"),
         "/usr/bin",
@@ -48,7 +66,74 @@ def default_safe_path(home: Path | None = None) -> str:
         "/usr/sbin",
         "/sbin",
     ]
-    return ":".join(entries)
+
+
+def default_safe_path(home: Path | None = None) -> str:
+    return ":".join(fallback_common_dirs(home))
+
+
+def extract_login_shell_path(
+    home: Path | None = None, username: str | None = None, timeout_sec: float = 3.0
+) -> tuple[str, bool]:
+    """Extract clean $PATH from an interactive login shell while ignoring .zshrc welcome banners."""
+    h = home or real_user_home()
+    user = username or real_username()
+    shell_bin = ""
+    for candidate in ("/bin/zsh", shutil.which("zsh") or "", "/bin/bash", shutil.which("bash") or ""):
+        if candidate and Path(candidate).exists():
+            shell_bin = candidate
+            break
+    if not shell_bin:
+        return "", False
+
+    probe_cmd = f'printf "{PATH_MARKER_START}%s{PATH_MARKER_END}" "$PATH"'
+    try:
+        res = subprocess.run(
+            [shell_bin, "-lic", probe_cmd],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            env={
+                "HOME": str(h),
+                "USER": user,
+                "LOGNAME": user,
+                "SHELL": shell_bin,
+                "TERM": "dumb",
+                "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            },
+        )
+        stdout = res.stdout or ""
+        if PATH_MARKER_START in stdout and PATH_MARKER_END in stdout:
+            s_idx = stdout.index(PATH_MARKER_START) + len(PATH_MARKER_START)
+            e_idx = stdout.index(PATH_MARKER_END, s_idx)
+            extracted = stdout[s_idx:e_idx].strip()
+            if extracted:
+                return extracted, True
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
+    return "", False
+
+
+def contains_denied_path_fragment(text: str, denied_fragments: list[str]) -> str | None:
+    """Match sensitive path fragments by path segment so commit messages mentioning 'secrets' do not false-positive."""
+    if not text:
+        return None
+    norm = text.replace("\\", "/")
+    segments = [seg for part in norm.split("=") for seg in part.split("/") if seg]
+    for frag in denied_fragments:
+        if not frag:
+            continue
+        if "/" in frag:
+            if frag in norm:
+                return frag
+        elif frag.startswith("."):
+            if frag in segments or norm.endswith(f"/{frag}") or norm == frag:
+                return frag
+        else:
+            if ("/" in norm or norm == frag) and frag in segments:
+                return frag
+    return None
 
 
 def resolve_base_dir(cli_override: str | None = None) -> Path:
@@ -57,7 +142,6 @@ def resolve_base_dir(cli_override: str | None = None) -> Path:
     env_dir = os.environ.get("FOLDERBUS_HOME")
     if env_dir:
         return expand_user_path(env_dir)
-    # Default to repository root (two levels above src/folderbus/common.py)
     return Path(__file__).resolve().parents[2]
 
 
