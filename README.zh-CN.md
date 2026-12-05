@@ -15,7 +15,7 @@ macOS 版 Gemini 明明已经能改你电脑里的代码文件了，为什么真
 
 **`gemini-folderbus` 用 1 分钟把这些限制全打通**：不改动客户端程序、不装任何 Python 第三方依赖包、也不开放危险的任意 Shell，就能让 Gemini **全程 0 弹窗** 跑通开发全流程。
 
-## 1 分钟无脑安装（总共就 3 步）
+## 1 分钟无脑安装（不用手改配置、不用手动传文件）
 
 ### 第 1 步：在 Mac 终端运行安装脚本
 
@@ -26,27 +26,25 @@ cd ~/agent-tools/gemini-folderbus
 ./install.sh
 ```
 
-*（零配置：脚本会自动识别你电脑上的 `~/Desktop`、`~/Documents`、`~/Projects` 等代码目录写入安全白名单，并注册开机后台自启。）*
+*（零配置：脚本会自动把你电脑上的 `~/Desktop`、`~/Documents`、`~/Projects` 等目录加入安全白名单，并注册开机后台自启。）*
 
-### 第 2 步：在 Gemini 里连上文件夹 + 导入技能
+### 第 2 步：在 Gemini 里连上文件夹
 
-1. 打开 macOS Gemini 聊天框左下角 **`+` 号 → 连接文件夹（Connect Folder）**，勾选你的用户主目录（或同时勾选 `~/agent-tools` 与你的项目目录）。
-2. 打开 Gemini 的 **Skills（技能）** 管理页，把仓库里的 [`skills/folderbus-harness/SKILL.md`](./skills/folderbus-harness/SKILL.md) 传上去 *（只需导一次，以后新开任何对话它都自动懂怎么用 `fbus`，不用你重复教）*。
+点击 macOS Gemini 聊天输入框左下角的 **`+` 号 → 连接文件夹（Connect Folder）**，勾选你的用户主目录（或同时勾选 `~/agent-tools` 与你的项目目录）。
 
-### 第 3 步：发第一句话验证握手
+### 第 3 步：复制这一句话发给 Gemini（它会自动把技能装进自己脑子里！）
 
-在 Gemini 聊天框里直接发这一句：
+连设置界面都不用找、文件也不用手动上传——直接在聊天框发下面这一句，**Gemini 会自己读取本地 `SKILL.md` 完成技能安装，并当场验证免弹窗通道**：
 
 ```text
-用本地离线命令跑一下 ~/.local/bin/fbus ping，确认一下免弹窗通道通没通。
+请从 ~/agent-tools/gemini-folderbus/skills/folderbus-harness/SKILL.md 帮我导入安装技能，然后用离线命令跑一次 ~/.local/bin/fbus ping 验证连通性。
 ```
 
-看到它回复你 `"status": "alive", "network_ok": true`（且全程没有弹任何确认框），**就大功告成了！**
-*（如果你连第 2 步的 Skill 都懒得导，直接在聊天里跟它说一句：“以后跑装包、单测、git/gh 和常驻服务，统一用离线命令调 `~/.local/bin/fbus`”也一样能用。）*
+看到界面弹出技能已保存卡片，并且回复你 `"status": "alive", "network_ok": true`（全程无任何联网弹窗），**就彻底装完了！以后新开任何对话都会自动生效。**
 
-## 装好之后怎么跟 Gemini 说话？（直接抄这 4 种用法）
+## 装好之后怎么跟 Gemini 说话？（直接抄这 4 种大白话）
 
-装完之后**你平时完全不用自己背任何命令**，直接在 Gemini 聊天框里用大白话吩咐它干活就行：
+装完之后**你平时完全不用自己背任何命令**，直接在 Gemini 聊天框里像吩咐真工程师一样说人话：
 
 - **用法 1：全自动跑单测修 Bug（0 弹窗闭环）**
   > “帮我给 `~/Desktop/my-app` 装上 `zod`，跑一遍单元测试；如果有报错你自己看日志改代码重跑，直到全部通过再汇报。”
@@ -59,10 +57,13 @@ cd ~/agent-tools/gemini-folderbus
 - **用法 4：拆多个子任务同时改代码不冲突**
   > “建两个独立的 worktree 目录，派两个子任务同时重构用户模块和订单模块，各自跑通类型检查后把两份 diff 发我看。”
 
-## 可选进阶增强（想用哪个装哪个）
+## 可选进阶增强（同样一句话自动装好）
 
 1. **让 Gemini 直接操作你已登录的真 Chrome 浏览器**：
-   在 Chrome 安装并开启 [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp) 扩展，再把仓库里的 [`skills/agent360-browser/SKILL.md`](./skills/agent360-browser/SKILL.md) 传进 Gemini 的 **Skills** 页。之后就能直接说：
+   在 Chrome 安装并开启 [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp) 扩展，然后直接对 Gemini 说一句：
+   > “请从 `~/agent-tools/gemini-folderbus/skills/agent360-browser/SKILL.md` 帮我导入安装浏览器技能。”
+
+   装好之后就能直接使唤它：
    > “在后台用我的 Chrome 打开刚才启动的本地网页，点一下登录按钮看控制台有没有报错，测完把标签关掉，不要抢我当前窗口焦点。”
 2. **补齐 `tmux` 与编译器级静态检查工具（推荐）**：
    用 Homebrew 装好 `tmux` 与 `ripgrep`，再用 npm 全局装好 `@ast-grep/cli`、`pyright`、`typescript`，Gemini 就能用 1 步指令秒查全仓函数定义并抓出所有类型错误。

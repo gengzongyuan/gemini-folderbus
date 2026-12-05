@@ -15,7 +15,7 @@ macOS Gemini Desktop can already edit your local files, so why does real coding 
 
 **`gemini-folderbus` fixes all of this in 60 seconds** — without modifying the Gemini app, without installing third-party Python packages, and without handing AI an unrestricted `sh -c` shell.
 
-## 1-Minute Setup (3 Brainless Steps)
+## 1-Minute Setup (Zero Manual Config, Self-Installing Skill)
 
 ### Step 1: Run the installer in your Mac Terminal
 
@@ -28,20 +28,19 @@ cd ~/agent-tools/gemini-folderbus
 
 *(Zero config required: `install.sh` automatically detects your local `~/Projects`, `~/Desktop`, `~/Documents`, and `~/Developer` folders, sets up `~/.local/bin/fbus`, and starts the background service on boot.)*
 
-### Step 2: Connect your folder + add the Skill in Gemini Desktop
+### Step 2: Connect your folder in Gemini Desktop
 
-1. In the Gemini Desktop chat bar, click **`+` -> Connect Folder** and connect your home folder (or both `~/agent-tools` and your code folder).
-2. Open **Skills** in Gemini Desktop and upload [`skills/folderbus-harness/SKILL.md`](./skills/folderbus-harness/SKILL.md) *(one-time setup so every future chat knows how to use `fbus` automatically)*.
+In the Gemini Desktop chat bar, click **`+` -> Connect Folder** and connect your home folder (or both `~/agent-tools` and your code folder).
 
-### Step 3: Send your first test prompt in Gemini Chat
+### Step 3: Paste 1 line into Gemini Chat (Auto-Installs the Skill!)
 
-Paste this single line into Gemini to verify everything is live:
+You don't even need to open Settings or upload any files — just send this single line to Gemini. **Gemini will read the bundled `SKILL.md`, install the Skill into itself, and verify the connection automatically:**
 
 ```text
-Run ~/.local/bin/fbus ping offline to check our local FolderBus connection.
+Import and install the skill from ~/agent-tools/gemini-folderbus/skills/folderbus-harness/SKILL.md, then run ~/.local/bin/fbus ping offline to verify our connection.
 ```
 
-Once Gemini replies with `"status": "alive", "network_ok": true`, **you're ready to go!** *(Don't even want to upload a Skill first? Just tell Gemini in chat: "Use `~/.local/bin/fbus run --cwd <dir> -- <cmd>` offline for tests, package installs, git/gh, and dev servers.")*
+Once Gemini shows the saved Skill card and `"status": "alive", "network_ok": true`, **you're completely done!** Every future chat will use `fbus` automatically.
 
 ## How to Talk to Gemini Afterwards (Real Prompt Examples)
 
@@ -61,7 +60,10 @@ You **never** need to type `fbus` commands yourself — just talk to Gemini in p
 ## Optional Add-Ons
 
 1. **Let Gemini drive your logged-in Chrome browser**:
-   Install the [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp) Chrome extension and add [`skills/agent360-browser/SKILL.md`](./skills/agent360-browser/SKILL.md) to Gemini's **Skills**. Then ask:
+   Install the [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp) Chrome extension, then tell Gemini in chat:
+   > *"Import and install the skill from `~/agent-tools/gemini-folderbus/skills/agent360-browser/SKILL.md`."*
+
+   After that, just ask:
    > *"Open my local dev server in Chrome in the background, click Sign In, check console logs for errors, and close the tab when done without stealing window focus."*
 2. **Enable `tmux` persistence & AST/LSP compiler checks (`fbus intel`)**:
    Install `tmux` and `ripgrep` via Homebrew, plus `@ast-grep/cli`, `pyright`, and `typescript` via npm.
