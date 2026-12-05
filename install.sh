@@ -9,7 +9,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${HOME}/.cargo/
 
 PYTHON_BIN="$(command -v python3 || true)"
 if [ -z "$PYTHON_BIN" ]; then
-  echo "Error: python3 (>= 3.10) is required." >&2
+  echo "Error: python3 (>= 3.9) is required." >&2
   exit 1
 fi
 
@@ -34,9 +34,36 @@ mkdir -p "${REPO_DIR}/inbox" \
          "${HOME}/Library/LaunchAgents"
 chmod 700 "${REPO_DIR}/state"
 
+# Auto-generate allowlist.json pre-populated with existing common code folders so zero manual config is needed
 if [ ! -f "${REPO_DIR}/allowlist.json" ]; then
-  cp "${REPO_DIR}/config/allowlist.example.json" "${REPO_DIR}/allowlist.json"
-  echo "==> Created ${REPO_DIR}/allowlist.json from template (edit allowed_roots to match your project folders)."
+  "$PYTHON_BIN" - "$REPO_DIR" "$HOME" <<'PY'
+import json, sys
+from pathlib import Path
+
+repo_dir = Path(sys.argv[1]).resolve()
+home = Path(sys.argv[2]).resolve()
+cfg = json.loads((repo_dir / "config" / "allowlist.example.json").read_text(encoding="utf-8"))
+
+candidates = [
+    repo_dir.parent,
+    home / "Projects",
+    home / "Developer",
+    home / "Workspace",
+    home / "Code",
+    home / "Desktop",
+    home / "Documents",
+    Path("/tmp"),
+]
+roots = []
+for c in candidates:
+    s = str(c)
+    if c.exists() and s not in roots and c != home:
+        roots.append(s)
+
+cfg["allowed_roots"] = roots
+(repo_dir / "allowlist.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PY
+  echo "==> Auto-configured allowlist.json with your local project folders."
 fi
 
 ln -sf "${REPO_DIR}/bin/fbus" "${HOME}/.local/bin/fbus"
@@ -90,26 +117,23 @@ cat > "$PLIST_PATH" <<EOF
 </plist>
 EOF
 
-echo "==> [1/3] Cleaning stale LaunchAgent or tmux socket..."
 launchctl bootout "gui/$(id -u)/${PLIST_LABEL}" >/dev/null 2>&1 || true
 if [ -S "$SOCK_PATH" ] && [ -n "$TMUX_BIN" ]; then
   "$TMUX_BIN" -S "$SOCK_PATH" kill-server >/dev/null 2>&1 || true
   rm -f "$SOCK_PATH"
 fi
 
-echo "==> [2/3] Bootstrapping macOS LaunchAgent (${PLIST_LABEL})..."
 launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 launchctl kickstart -k "gui/$(id -u)/${PLIST_LABEL}"
 
-echo "==> [3/3] Verifying daemon health, tmux, and outbound network..."
 sleep 0.8
-"${REPO_DIR}/bin/fbus" ping
+"${REPO_DIR}/bin/fbus" ping >/dev/null
 
 echo ""
-echo "============================================================"
-echo "gemini-folderbus installed and running!"
-echo "  CLI symlink:   ${HOME}/.local/bin/fbus"
-echo "  Allowlist:     ${REPO_DIR}/allowlist.json"
-echo "  Diagnostics:   fbus doctor"
-echo "  Attach tmux:   fbus attach"
-echo "============================================================"
+echo "✅ Installed! Background service is live."
+echo ""
+echo "👉 NEXT STEP: Copy & paste the block below into macOS Gemini once:"
+echo "----------------------------------------------------------------------------"
+echo "我本机已在 ${REPO_DIR} 装好了 gemini-folderbus（命令 ~/.local/bin/fbus）。"
+echo "请把这条规则记入长期记忆：以后跑装包、单测、git/gh、colab 统一通过本地离线命令调用 ~/.local/bin/fbus run --cwd <项目目录> -- <命令>（或写 JSON 到 ${REPO_DIR}/inbox/ 后执行 fbus wait）；起常驻开发服务用 fbus start；多任务隔离用 fbus worktree；查代码定义与静态检查用 fbus intel。现在请先执行 ~/.local/bin/fbus ping 验证握手。"
+echo "----------------------------------------------------------------------------"

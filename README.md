@@ -1,129 +1,98 @@
 # gemini-folderbus (`fbus`)
 
-**[简体中文文档](./README.zh-CN.md)** | **English** | **[MIT License](./LICENSE)**
+👉 **[中文用户点这里：1 分钟无脑安装与使用指南 (简体中文)](./README.zh-CN.md)** | **English** | **[MIT License](./LICENSE)**
 
-**Filesystem-as-IPC workspace harness for macOS Gemini Desktop and desktop AI assistants: structured `argv` task queues, persistent `tmux` dev servers, parallel Git worktrees, AST/LSP diagnostics, and live Chrome automation.**
+**Stop clicking "Allow" 50 times an hour. Turn macOS Gemini Desktop into a zero-popup, full-stack Coding Agent in 1 minute.**
 
-## Overview
+## What Problem Does This Solve?
 
-Desktop AI assistants on macOS isolate built-in terminal sessions: networked package managers (`npm`, `pnpm`, `uv`) and developer CLIs (`gh`, `colab`) require manual approval per command, persistent `tmux` sockets cannot be created inside isolated shells, and concurrent subagents share a single checkout directory.
+macOS Gemini Desktop can already edit your local files, so why does real coding with it still feel painful?
 
-`gemini-folderbus` provides a lightweight, allowlist-governed macOS `launchd` service (`fbus`) that watches a local workspace queue directory (`inbox/` and `outbox/`) using only the **Python 3.10+ standard library**.
+- **Constant approval popups**: Every `npm install`, `pytest`, or `git push` pauses and waits for you to click confirm, breaking hands-free TDD loops.
+- **Dev servers can't stay alive**: `npm run dev` dies between turns, and `tmux` fails with `Operation not permitted`.
+- **Blind to your local logins**: It cannot reach your logged-in `gh` (GitHub CLI), `colab` (Google Colab GPU CLI), or your logged-in Chrome tabs.
+- **Parallel tasks overwrite each other**: Multiple subagents editing the same folder collide on disk.
 
-## Architecture
+**`gemini-folderbus` fixes all of this in 60 seconds** — without modifying the Gemini app, without installing third-party Python packages, and without handing AI an unrestricted `sh -c` shell.
 
-```mermaid
-flowchart LR
-  subgraph Client["Desktop AI Assistant"]
-    Agent["Main Session & Subagents"]
-  end
+## 1-Minute Setup (3 Brainless Steps)
 
-  subgraph Bus["Workspace Queue Directory (Filesystem IPC)"]
-    Inbox["inbox/*.json"]
-    Outbox["outbox/*.json"]
-    Logs["logs/*.log & screenshots/"]
-  end
+### Step 1: Run the installer in your Mac Terminal
 
-  subgraph Host["macOS User Session (launchd)"]
-    Daemon["FolderBus Daemon (allowlist.json)"]
-    Tmux["Isolated tmux Pool (dev servers)"]
-    WT["Git Worktree Manager (shared deps)"]
-    Intel["AST & Compiler Engine (ast-grep / tsc / pyright / ruff)"]
-    Chrome["Persistent Agent360 Bridge (Chrome)"]
-  end
-
-  Agent -->|"1. Write job JSON"| Inbox
-  Inbox -->|"2. Validate allowlist & argv"| Daemon
-  Daemon --> Tmux
-  Daemon --> WT
-  Daemon --> Intel
-  Daemon --> Chrome
-  Daemon -->|"3. Write result JSON"| Outbox
-  Tmux -->|"ANSI-clean logs"| Logs
-  Outbox -->|"4. Read result"| Agent
-  Logs --> Agent
-```
-
-## Features
-
-| Area | Default Desktop Workflow | With `gemini-folderbus` (`fbus`) |
-| :--- | :--- | :--- |
-| **TDD & Package Management** | Repetitive confirmation cards on every `npm` / `uv` / `pytest` call | Automated TDD loops within `allowed_roots` and `allowed_binaries` |
-| **Developer CLIs (`gh`, `colab`)** | Isolated `$HOME` cannot read login Keychain or Colab OAuth state | Runs in your user session for `gh pr` workflows and Google Colab GPU jobs |
-| **Persistent Dev Servers** | Background processes exit between turns | Isolated `tmux` session, readiness regex probes, 5MB rotating clean logs, human `fbus attach` |
-| **Parallel Subagents** | Concurrent workers collide in the same directory | `fbus worktree` creates isolated branches + `<0.3s` symlinked `node_modules` / `.venv` |
-| **Code Intelligence (LSP)** | Multi-turn regex `grep` across large files | `fbus intel` (`outline`, `defs`, categorized `refs`, `ast-search`, `tsc` + `pyright` + `ruff` JSON) |
-| **Browser Automation** | Unauthenticated browser or per-action confirmation prompts | Persistent `@agent360/browser-mcp` bridge (`2ms` warm latency) with dedicated Chrome tab groups |
-
-## Security Boundaries
-
-- **Structured `argv` Execution (`shell=False`)**: Processes launch directly from argument arrays without shell interpolation.
-- **Directory & Path Allowlisting**: Every job's `cwd` must resolve inside `allowed_roots` in `allowlist.json`, while sensitive path fragments are rejected across both `cwd` and arguments.
-- **Subcommand & Flag Guards**: Inline script flags (`-c`, `-e`, `--eval`) and force-push / package-publish prefixes are blocked by default.
-- **Sanitized Environment**: Only safe `PATH` entries and proxy variables are passed to child processes.
-- **Dirty-Worktree Protection**: `fbus worktree cleanup` refuses to delete uncommitted work unless `--force` is specified, and safely unlinks shared dependency symlinks before removal.
-
-## Setup (macOS)
-
-1. Place this repository inside a workspace folder connected to your desktop AI assistant, then run the setup script from your terminal:
+Clone this repository into `~/agent-tools/gemini-folderbus` and run:
 
 ```text
-cd gemini-folderbus
+cd ~/agent-tools/gemini-folderbus
 ./install.sh
 ```
 
-2. Edit `allowlist.json` (generated automatically from `config/allowlist.example.json`) and list your project directories under `allowed_roots`. Changes take effect immediately per job without restarting the daemon.
+*(Zero config required: `install.sh` automatically detects your local `~/Projects`, `~/Desktop`, `~/Documents`, and `~/Developer` folders, sets up `~/.local/bin/fbus`, and starts the background service on boot.)*
 
-3. Optional companion tools for persistent multiplexing and `fbus intel` diagnostics:
-   - `tmux` and `ripgrep` (`rg`) via Homebrew
-   - `@ast-grep/cli` (`sg`), `pyright`, and `typescript` (`tsc`) via npm
-   - `ruff` via `uv`
+### Step 2: Connect your folder + add the Skill in Gemini Desktop
 
-4. Import [`skills/folderbus-harness/SKILL.md`](./skills/folderbus-harness/SKILL.md) (and [`skills/agent360-browser/SKILL.md`](./skills/agent360-browser/SKILL.md) when using [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp)) into your assistant's Skills manager.
+1. In the Gemini Desktop chat bar, click **`+` -> Connect Folder** and connect your home folder (or both `~/agent-tools` and your code folder).
+2. Open **Skills** in Gemini Desktop and upload [`skills/folderbus-harness/SKILL.md`](./skills/folderbus-harness/SKILL.md) *(one-time setup so every future chat knows how to use `fbus` automatically)*.
 
-## `fbus` CLI Reference
+### Step 3: Send your first test prompt in Gemini Chat
 
-```bash
-# Daemon health & detected toolchains
-fbus ping
-fbus doctor
+Paste this single line into Gemini to verify everything is live:
 
-# One-shot allowlisted commands
-fbus run --cwd ~/Projects/my-app -- pnpm test
-fbus run --cwd ~/Projects/my-app -- gh pr list
-
-# Persistent tmux dev servers
-fbus start web --cwd ~/Projects/my-app --ready "Local:|Listening" -- pnpm run dev
-fbus status
-fbus logs web -n 80
-fbus attach web        # Interactive attach (Ctrl+B then D to detach)
-fbus stop web
-
-# Parallel subagent Git Worktrees
-fbus worktree create --repo ~/Projects/my-app --task feat-billing
-fbus worktree list
-fbus worktree diff feat-billing --stat
-fbus worktree cleanup feat-billing --delete-branch
-
-# AST symbol navigation & compiler diagnostics
-fbus intel outline ~/Projects/my-app/src
-fbus intel defs AuthGuard --cwd ~/Projects/my-app
-fbus intel refs AuthGuard --cwd ~/Projects/my-app
-fbus intel ast-search -p 'async function $FN($$$ARGS) { $$$ }' -l ts --cwd ~/Projects/my-app
-fbus intel diagnostics --cwd ~/Projects/my-app
-
-# Persistent Chrome bridge (@agent360/browser-mcp)
-fbus browser browser_about '{"intent":"info"}'
-fbus browser browser_list_tabs '{}'
+```text
+Run ~/.local/bin/fbus ping offline to check our local FolderBus connection.
 ```
 
-## Testing & Uninstallation
+Once Gemini replies with `"status": "alive", "network_ok": true`, **you're ready to go!** *(Don't even want to upload a Skill first? Just tell Gemini in chat: "Use `~/.local/bin/fbus run --cwd <dir> -- <cmd>` offline for tests, package installs, git/gh, and dev servers.")*
 
-- Run the automated test suite: `python3 -m unittest discover -s tests -p "test_*.py" -v`
-- Remove the `LaunchAgent` and CLI symlink: `./uninstall.sh`
+## How to Talk to Gemini Afterwards (Real Prompt Examples)
 
-## Disclaimer & License
+You **never** need to type `fbus` commands yourself — just talk to Gemini in plain language:
 
-Released under the [MIT License](./LICENSE).
+- **Auto-fix tests until green (0 popups)**
+  > *"Install `zod` in `~/Projects/my-app`, run the unit tests, and keep fixing any errors until the whole test suite passes."*
+- **Keep frontend/backend dev servers running in the background**
+  > *"Start the `my-app` dev server in the background, check its logs, and tell me which local port it's listening on."*
+  > *(Want to watch the live terminal yourself? Type `fbus attach` in your Mac terminal anytime; press `Ctrl+B` then `D` to detach.)*
+- **Open GitHub PRs & run Google Colab GPUs with your existing logins**
+  > *"Create branch `feat/cache`, commit my changes, push, and create a pull request with `gh`."*
+  > *"Run `benchmark.py` on a Colab T4 GPU using `colab`, download the results, and stop the runtime when finished."*
+- **Run parallel subagents without file conflicts**
+  > *"Create two isolated worktrees and spin up two subagents in parallel: one for `auth` and one for `billing`. Run type checks in each and show me both diffs."*
 
-*Unofficial community project; not affiliated with, maintained, or endorsed by Google LLC.*
+## Optional Add-Ons
+
+1. **Let Gemini drive your logged-in Chrome browser**:
+   Install the [Agent360 Browser MCP](https://github.com/Agent360dk/browser-mcp) Chrome extension and add [`skills/agent360-browser/SKILL.md`](./skills/agent360-browser/SKILL.md) to Gemini's **Skills**. Then ask:
+   > *"Open my local dev server in Chrome in the background, click Sign In, check console logs for errors, and close the tab when done without stealing window focus."*
+2. **Enable `tmux` persistence & AST/LSP compiler checks (`fbus intel`)**:
+   Install `tmux` and `ripgrep` via Homebrew, plus `@ast-grep/cli`, `pyright`, and `typescript` via npm.
+
+## Is It Safe?
+
+Unlike raw terminal plugins that expose unrestricted shell strings, `gemini-folderbus` enforces strict rules in [`allowlist.json`](./config/allowlist.example.json):
+- **Directory allowlist**: Runs only inside your allowed project folders; sensitive paths (`.ssh`, `.aws`, `.gnupg`, `Keychains`, `secrets`) are rejected.
+- **No shell injection**: Commands run strictly as `argv` arrays (`shell=False`) — `;`, `&&`, and backticks cannot inject extra commands.
+- **High-risk guards**: Inline eval flags (`-c`, `-e`), force-pushes, and `npm publish` are blocked by default.
+
+<details>
+<summary><b>How It Works & Human CLI Cheat Sheet (Click to expand)</b></summary>
+
+### Architecture in One Sentence
+
+Gemini writes a JSON request into `inbox/` inside your connected folder (0 popups) -> your macOS `launchd` user service validates `allowlist.json`, runs the job in your real user session (`tmux` / `git` / `npm`), and writes the result to `outbox/` -> Gemini reads `outbox/` locally (0 popups).
+
+### Handy Commands for Humans
+
+```bash
+~/.local/bin/fbus ping          # Check daemon health, tmux & internet status
+~/.local/bin/fbus doctor        # Check detected local developer tools
+~/.local/bin/fbus status        # List running background dev servers
+~/.local/bin/fbus attach        # Watch live background servers in tmux
+~/.local/bin/fbus worktree list # List active parallel subagent worktrees
+./uninstall.sh                  # Stop service and remove symlink cleanly
+```
+
+</details>
+
+## License & Disclaimer
+
+Released under the [MIT License](./LICENSE). *Unofficial community project; not affiliated with or endorsed by Google LLC.*
